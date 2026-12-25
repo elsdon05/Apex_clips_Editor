@@ -9,8 +9,18 @@ VIDEO_DIR = BASE / "test_videos"   # 要处理的录屏文件夹
 CLIP_DIR = BASE / "clips"          # 剪出来的片段
 THRESHOLD = 0.8
 INTERVAL = 0.5
-BEFORE = 20   # 提示出现前保留多少秒
-AFTER = 60    # 提示出现后保留多少秒
+
+# 每种提示各自的时间：(出现前保留几秒, 出现后保留几秒)
+# 按模板文件名的开头来区分，例如 assist_ja.png 属于 assist
+RULES = {
+    "assist": (10, 10),
+    "knockdown": (20, 30),
+    "elimination": (20, 10),
+    "eliminate": (20, 10),     # 旧文件名也认
+    "squad_wipe": (30, 60),
+}
+DEFAULT_RULE = (20, 20)        # 文件名不属于以上任何一种时
+
 
 
 def fmt(seconds):
@@ -18,19 +28,31 @@ def fmt(seconds):
     return f"{m:02d}m{s:02d}s"
 
 
+def rule_for(name):
+    for prefix, rule in RULES.items():
+        if name.lower().startswith(prefix):
+            return rule
+    return DEFAULT_RULE
+
+
 def load_templates():
+    """读取 templates 里所有 png"""
     templates = {}
-    for name in ("knockdown", "squad_wipe"):
-        path = BASE / "templates" / f"{name}.png"
+    for path in sorted((BASE / "templates").glob("*.png")):
         image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
         if image is None:
-            raise SystemExit(f"读不到模板图: {path}")
-        templates[name] = image
+            print(f"读不到，跳过: {path.name}（文件名请只用英文和数字）")
+            continue
+        if rule_for(path.stem) == DEFAULT_RULE:
+            print(f"注意: {path.name} 认不出种类，按前后各 20 秒处理")
+        templates[path.stem] = image
+    if not templates:
+        raise SystemExit("templates 文件夹里没有可用的 png")
     return templates
 
 
 def detect(video, templates):
-    """返回所有识别到提示的时间点（秒）和视频总长度"""
+    """返回识别结果 [(时间点, 模板名), ...] 和视频总长度"""
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS)
     if not fps:
@@ -38,6 +60,8 @@ def detect(video, templates):
         return [], 0
     step = max(1, round(fps * INTERVAL))
     hits = []
+    last_seen = {}
+    best = {name: 0.0 for name in templates}
     frame_no = 0
 
     while cap.grab():
@@ -52,25 +76,29 @@ def detect(video, templates):
             for name, template in templates.items():
                 result = cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED)
                 score = cv2.minMaxLoc(result)[1]
+                best[name] = max(best[name], score)
                 if score >= THRESHOLD:
-                    if not hits or t - hits[-1] > 3:
+                    if t - last_seen.get(name, -10) > 3:
                         print(f"  {fmt(t)}  {name}  {score:.2f}", flush=True)
-                    hits.append(t)
-                    break
+                    last_seen[name] = t
+                    hits.append((t, name))
         frame_no += 1
 
     cap.release()
+    print("  最高相似度:", {n: round(float(s), 2) for n, s in best.items()})
     return hits, frame_no / fps
 
 
 def merge(hits, duration):
-    """每个时间点前后扩展，重叠的合并成一段"""
+    """按各自的种类向前后扩展，重叠的合并成一段"""
+    ranges = []
+    for t, name in hits:
+        before, after = rule_for(name)
+        ranges.append((max(0, t - before), min(duration, t + after)))
     segments = []
-    for t in hits:
-        start = max(0, t - BEFORE)
-        end = min(duration, t + AFTER)
+    for start, end in sorted(ranges):
         if segments and start <= segments[-1][1]:
-            segments[-1][1] = end
+            segments[-1][1] = max(segments[-1][1], end)
         else:
             segments.append([start, end])
     return segments

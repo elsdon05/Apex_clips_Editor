@@ -1,4 +1,6 @@
 .venv/
 clips/
 test_videos/
-__pycache__/D
+__pycache__/
+clips_test/
+clips_test.py
