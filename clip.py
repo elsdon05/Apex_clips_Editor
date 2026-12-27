@@ -9,6 +9,7 @@ VIDEO_DIR = BASE / "test_videos"   # 要处理的录屏文件夹
 CLIP_DIR = BASE / "clips"          # 剪出来的片段
 THRESHOLD = 0.8
 INTERVAL = 0.5
+LANGUAGE = "auto"   # 游戏语言: "ja" 日语, "en" 英语, "cns" 中文, "auto" 全部都比
 
 # 每种提示各自的时间：(出现前保留几秒, 出现后保留几秒)
 # 按模板文件名的开头来区分，例如 assist_ja.png 属于 assist
@@ -36,9 +37,11 @@ def rule_for(name):
 
 
 def load_templates():
-    """读取 templates 里所有 png"""
+    """按 LANGUAGE 读取 templates 里的 png"""
     templates = {}
     for path in sorted((BASE / "templates").glob("*.png")):
+        if LANGUAGE != "auto" and not path.stem.lower().endswith(f"_{LANGUAGE}"):
+            continue
         image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
         if image is None:
             print(f"读不到，跳过: {path.name}（文件名请只用英文和数字）")
@@ -47,7 +50,8 @@ def load_templates():
             print(f"注意: {path.name} 认不出种类，按前后各 20 秒处理")
         templates[path.stem] = image
     if not templates:
-        raise SystemExit("templates 文件夹里没有可用的 png")
+        raise SystemExit(f"templates 里没有 LANGUAGE = {LANGUAGE} 的可用 png")
+    print(f"语言: {LANGUAGE}，使用模板: {', '.join(templates)}")
     return templates
 
 
